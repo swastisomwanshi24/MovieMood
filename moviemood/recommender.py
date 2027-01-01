@@ -19,6 +19,13 @@ def normalize_title(title: Any) -> str:
     return " ".join(title.strip().split()).casefold()
 
 
+def _format_genres(value: Any) -> list[str]:
+    """Convert stored genre tokens into readable genre names."""
+    if not isinstance(value, str):
+        return []
+    return [token.replace("_", " ") for token in value.split()]
+
+
 class InvalidMovieTitleError(ValueError):
     """Raised when the supplied movie title is missing or malformed."""
 
@@ -110,6 +117,7 @@ class MovieRecommender:
         year: int | None = None,
         movie_id: int | None = None,
         n: int = 5,
+        print_results: bool = True,
     ) -> list[dict[str, Any]]:
         """Recommend the *n* most similar movies using the saved similarity matrix."""
         movie_position = self.resolve_movie(movie, year=year, movie_id=movie_id)
@@ -128,7 +136,9 @@ class MovieRecommender:
         results = []
         for position, score in ranked:
             row = self.movies.iloc[position]
-            print(f"{self.format_movie(row)}  score={score:.3f}")
+            if print_results:
+                print(f"{self.format_movie(row)}  score={score:.3f}")
+            overview = row["overview"] if isinstance(row["overview"], str) else ""
             results.append({
                 "id": int(row["id"]),
                 "title": row["title"],
@@ -137,6 +147,8 @@ class MovieRecommender:
                     if pd.notna(row["release_year"])
                     else None
                 ),
+                "genres": _format_genres(row["genres"]),
+                "overview": overview,
                 "score": score,
             })
         return results
