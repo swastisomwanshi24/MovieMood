@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import ast
 import re
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -17,7 +18,8 @@ from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
 
 from .artifacts import RecommendationArtifacts, save_artifacts
-from .paths import ARTIFACTS_DIR, CREDITS_CSV, MOVIES_CSV
+from .paths import ARTIFACTS_DIR, CREDITS_CSV, MOVIES_CSV, POSTER_CACHE_FILENAME
+from .posters import attach_poster_paths_to_frame, load_poster_paths
 
 FEATURE_WEIGHTS = {
     "genres": 4,
@@ -95,6 +97,16 @@ def _weighted_text(series: pd.Series, weight: int) -> pd.Series:
     return series.apply(lambda text: " ".join([text] * weight))
 
 
+def _clean_poster_path(value: Any) -> str | None:
+    """Keep a TMDB poster path if present, otherwise store None."""
+    if not isinstance(value, str):
+        return None
+    clean = value.strip()
+    if not clean:
+        return None
+    return clean if clean.startswith("/") else f"/{clean}"
+
+
 def build_processed_movies(
     movies_csv=MOVIES_CSV,
     credits_csv=CREDITS_CSV,
@@ -117,6 +129,11 @@ def build_processed_movies(
     new_df["release_year"] = pd.to_datetime(
         new_df["release_date"], errors="coerce"
     ).dt.year
+    # Poster paths are display metadata only: they never enter the TF-IDF tags.
+    if "poster_path" in movies.columns:
+        new_df["poster_path"] = movies["poster_path"].apply(_clean_poster_path)
+    else:
+        new_df["poster_path"] = None
     new_df["overview"] = new_df["overview"].fillna("")
 
     new_df["genres"] = new_df["genres"].apply(
@@ -200,5 +217,17 @@ def build_and_save_artifacts(
         movies_csv=movies_csv,
         credits_csv=credits_csv,
     )
+
+    # If poster metadata was fetched earlier, re-apply it after a rebuild so
+    # the stored movies keep their poster paths without retraining anything.
+    cache_path = Path(directory) / POSTER_CACHE_FILENAME
+    if cache_path.is_file():
+        poster_paths = load_poster_paths(cache_path)
+        if poster_paths:
+            artifacts = replace(
+                artifacts,
+                movies=attach_poster_paths_to_frame(artifacts.movies, poster_paths),
+            )
+
     saved_to = save_artifacts(artifacts, directory)
     return artifacts, saved_to
